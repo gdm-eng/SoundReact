@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="ja">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>SoundReact</title>
+  </head>
+  <body>
+    <header>
+      <strong class="logo">SoundReact</strong>
+      <button id="btn-mic">マイク</button>
+      <select id="sel-device" title="入力デバイス"><option value="">既定のマイク</option></select>
+      <button id="btn-display">タブ / システム音声</button>
+      <select id="sel-demo" title="デモ音源"></select>
+      <button id="btn-demo">デモ再生</button>
+      <button id="btn-stop" disabled>停止</button>
+      <span id="status">停止中</span>
+      <span class="spacer"></span>
+      <button id="btn-settings">設定</button>
+    </header>
+    <div id="app">
+      <main>
+        <canvas id="viz"></canvas>
+        <canvas id="debug"></canvas>
+      </main>
+      <aside id="settings" class="hidden"></aside>
+    </div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
