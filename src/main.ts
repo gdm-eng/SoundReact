@@ -1,12 +1,13 @@
 import './style.css';
 import processorUrl from './audio/analyzer-processor.ts?worker&url';
-import { DEMOS } from './audio/demo';
+import { CALIB_BPM, CALIB_DURATION, CALIB_MIN_PEAK_RATIO, CALIB_WARMUP, estimateLag } from './audio/calibrate';
+import { createDemoLoop, DEMOS } from './audio/demo';
 import { getDisplayAudioStream, getMicStream, listAudioInputs } from './audio/input';
 import { OnsetDetector } from './beat/onset';
 import { Scheduler } from './beat/scheduler';
 import { TempoTracker } from './beat/tempo';
 import type { Frame } from './types';
-import { buildSettingsPanel, SettingsStore } from './ui/settings';
+import { buildSettingsPanel, OFFSET_MAX, OFFSET_MIN, SettingsStore } from './ui/settings';
 import { DebugHistory, DebugView } from './viz/debug';
 import { Renderer } from './viz/renderer';
 
@@ -29,7 +30,7 @@ class AnalysisClock {
 }
 
 const settings = new SettingsStore();
-buildSettingsPanel($('settings'), settings);
+buildSettingsPanel($('settings'), settings, { calibrateOffset: () => void calibrateOffset() });
 
 const renderer = new Renderer($('viz'));
 const debugCanvas = $<HTMLCanvasElement>('debug');
@@ -68,16 +69,26 @@ function onFrame(f: Frame): void {
     tempo.onOnset(f.t, strength);
   }
   tempo.push(f.t, onset.odf);
+  calibOdf?.push({ t: f.t, v: onset.odf });
   history.push(f.t, onset.odf);
 }
 
-async function start(kind: 'mic' | 'display' | 'demo'): Promise<void> {
+interface DemoOptions {
+  /** デモをスピーカーで鳴らし、解析はマイクで拾った音で行う */
+  loopback?: boolean;
+  demoKey?: string;
+  bpm?: number;
+  /** demoKey の代わりに使う音源 */
+  demo?: { label: string; bpm: number; make: (ctx: AudioContext, bpm: number) => AudioBuffer };
+}
+
+async function start(kind: 'mic' | 'display' | 'demo', opts: DemoOptions = {}): Promise<boolean> {
   await stop();
   resetAnalysis();
   try {
     setStatus('入力を取得中…');
-    // ?loopback: デモをスピーカーで鳴らし、解析はマイクで拾った音で行う (マイク入力の検証用)
-    const loopback = kind === 'demo' && new URLSearchParams(location.search).has('loopback');
+    // ?loopback: デモ再生ボタンでもマイクで解析する (マイク入力の検証用)
+    const loopback = kind === 'demo' && (opts.loopback ?? new URLSearchParams(location.search).has('loopback'));
     const stream =
       kind === 'mic' || loopback
         ? await getMicStream($<HTMLSelectElement>('sel-device').value || undefined)
@@ -90,9 +101,9 @@ async function start(kind: 'mic' | 'display' | 'demo'): Promise<void> {
     let label = stream ? (stream.getAudioTracks()[0]?.label ?? '') : '';
     if (kind === 'demo') {
       const bs = ctx.createBufferSource();
-      const demo = DEMOS[$<HTMLSelectElement>('sel-demo').value] ?? DEMOS.drums;
+      const demo = opts.demo ?? DEMOS[opts.demoKey ?? $<HTMLSelectElement>('sel-demo').value] ?? DEMOS.drums;
       // ?bpm=240 でデモのテンポを変えられる (検証用)
-      demoBpm = Number(new URLSearchParams(location.search).get('bpm')) || demo.bpm;
+      demoBpm = opts.bpm ?? (Number(new URLSearchParams(location.search).get('bpm')) || demo.bpm);
       label = `デモ: ${demo.label} ${demoBpm} BPM${loopback ? ' (マイクで解析)' : ''}`;
       bs.buffer = demo.make(ctx, demoBpm);
       bs.loop = true;
@@ -118,11 +129,59 @@ async function start(kind: 'mic' | 'display' | 'demo'): Promise<void> {
     session = { ctx, stream, node };
     setStatus(`解析中: ${label}`, 'live');
     $<HTMLButtonElement>('btn-stop').disabled = false;
-    if (kind === 'mic') void refreshDevices();
+    if (kind === 'mic' || loopback) void refreshDevices();
+    return true;
   } catch (err) {
     console.error(err);
     setStatus(`エラー: ${(err as Error).message}`, 'error');
+    return false;
   }
+}
+
+/** 自動調整中に集めるオンセット (自動調整中以外は null) */
+let calibOdf: { t: number; v: number }[] | null = null;
+/** 直近の自動調整の詳細 (開発時の確認用) */
+let lastCalib: unknown = null;
+
+/**
+ * 出力オフセットの自動調整: ドラムのデモをスピーカーで鳴らしてマイクで拾い、往復遅延を測る。
+ * マイクが音を拾って解析するまでの遅れ (= 往復遅延 − スピーカーから音が出るまでの遅れ) だけ先出しする。
+ */
+async function calibrateOffset(): Promise<void> {
+  if (!(await start('demo', {
+      loopback: true,
+      bpm: CALIB_BPM,
+      demo: { label: '自動調整用ドラム', bpm: CALIB_BPM, make: (ctx, bpm) => createDemoLoop(ctx, bpm, 2, false) },
+    }))) return;
+  const s = session;
+  if (!s) return;
+  const total = CALIB_WARMUP + CALIB_DURATION;
+  const t0 = performance.now();
+  calibOdf = null;
+  while (session === s) {
+    const el = (performance.now() - t0) / 1000;
+    if (el >= total) break;
+    if (el >= CALIB_WARMUP && !calibOdf) calibOdf = [];
+    setStatus(`自動調整中… 残り ${Math.ceil(total - el)} 秒 (デモを鳴らしてマイクで拾っています)`, 'live');
+    await new Promise((r) => setTimeout(r, 250));
+  }
+  const samples = calibOdf;
+  calibOdf = null;
+  if (session !== s || !samples) return; // 途中で停止・切替された
+  const outLatency = s.ctx.outputLatency || s.ctx.baseLatency || 0;
+  const r = estimateLag(samples, demoStart, 60 / CALIB_BPM);
+  lastCalib = { result: r, demoStart, outLatency };
+  await stop();
+  if (!r || r.peakRatio < CALIB_MIN_PEAK_RATIO) {
+    setStatus('自動調整できませんでした: マイクに音が十分届いていないようです。音量を上げるかマイクを近づけて、もう一度試してください', 'error');
+    return;
+  }
+  const offsetMs = Math.round(-(r.lag - outLatency) * 1000);
+  const clamped = Math.max(OFFSET_MIN, Math.min(OFFSET_MAX, offsetMs));
+  settings.set('offsetMs', clamped);
+  setStatus(
+    `出力オフセットを ${clamped} ms に設定しました (往復遅延 ${Math.round(r.lag * 1000)} ms・出力遅延 ${Math.round(outLatency * 1000)} ms・確かさ ${r.peakRatio.toFixed(1)})`,
+  );
 }
 
 async function stop(): Promise<void> {
@@ -209,6 +268,7 @@ if (import.meta.env.DEV) {
     get history() { return history; },
     get demoStart() { return demoStart; },
     get demoBpm() { return demoBpm; },
+    get lastCalib() { return lastCalib; },
     settings,
   };
 }

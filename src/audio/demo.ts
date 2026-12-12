@@ -1,5 +1,6 @@
 /** 動作確認用のドラムループ (4/4, キック/スネア/ハット) を合成する */
-export function createDemoLoop(ctx: AudioContext, bpm = 124, bars = 2): AudioBuffer {
+/** @param offbeats 裏拍 (8 分のハイハット・3 拍目裏のキック) も鳴らすか。自動調整では拍だけにして測定を一意にする */
+export function createDemoLoop(ctx: AudioContext, bpm = 124, bars = 2, offbeats = true): AudioBuffer {
   const sr = ctx.sampleRate;
   const beat = 60 / bpm;
   const len = Math.round(beat * 4 * bars * sr);
@@ -39,9 +40,9 @@ export function createDemoLoop(ctx: AudioContext, bpm = 124, bars = 2): AudioBuf
       kick(t, i === 0 ? 0.95 : 0.6);
       if (i === 1 || i === 3) snare(t, 0.45);
       hat(t, 0.25);
-      hat(t + beat / 2, 0.18);
+      if (offbeats) hat(t + beat / 2, 0.18);
     }
-    kick(b0 + 2.5 * beat, 0.45);
+    if (offbeats) kick(b0 + 2.5 * beat, 0.45);
   }
   for (let i = 0; i < len; i++) out[i] = Math.tanh(out[i]);
   return buf;

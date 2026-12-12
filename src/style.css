@@ -19,6 +19,7 @@ main { flex: 1; display: flex; flex-direction: column; min-width: 0; }
 aside { width: 280px; overflow-y: auto; padding: 10px 14px 20px; border-left: 1px solid #222; }
 .field { display: grid; grid-template-columns: 1fr 110px 52px; align-items: center; gap: 6px; margin: 8px 0; }
 .field input[type=checkbox] { grid-column: 2 / 4; justify-self: start; }
+.field > button { grid-column: 1 / -1; justify-self: start; white-space: nowrap; }
 .field input[type=range] { width: 100%; accent-color: #ccc; }
 .field .val { text-align: right; font-variant-numeric: tabular-nums; }
 .hint { color: #666; font-size: 11px; margin: -4px 0 6px; }

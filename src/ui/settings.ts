@@ -10,12 +10,26 @@ export const DEFAULTS: Settings = {
   showDebug: false,
 };
 
+export const OFFSET_MIN = -500;
+export const OFFSET_MAX = 300;
+
+export interface SettingsActions {
+  calibrateOffset: () => void;
+}
+
 type Field =
   | { key: 'offsetMs' | 'sensitivity'; label: string; type: 'range'; min: number; max: number; step: number; unit?: string; hint?: string }
-  | { key: 'showDebug'; label: string; type: 'checkbox'; hint?: string };
+  | { key: 'showDebug'; label: string; type: 'checkbox'; hint?: string }
+  | { action: keyof SettingsActions; label: string; type: 'button'; hint?: string };
 
 const FIELDS: Field[] = [
-  { key: 'offsetMs', label: '出力オフセット', type: 'range', min: -500, max: 300, step: 1, unit: 'ms', hint: '負: テンポ予測で先出し / 正: 遅らせて表示' },
+  { key: 'offsetMs', label: '出力オフセット', type: 'range', min: OFFSET_MIN, max: OFFSET_MAX, step: 1, unit: 'ms', hint: '負: テンポ予測で先出し / 正: 遅らせて表示' },
+  {
+    action: 'calibrateOffset',
+    label: 'マイクで自動調整',
+    type: 'button',
+    hint: 'デモを約 11 秒鳴らしてマイクで拾い、マイク入力用の出力オフセットを決めます',
+  },
   { key: 'sensitivity', label: '感度', type: 'range', min: 0.4, max: 2.5, step: 0.05 },
   { key: 'showDebug', label: 'デバッグ表示', type: 'checkbox' },
 ];
@@ -52,8 +66,24 @@ export class SettingsStore {
   }
 }
 
-export function buildSettingsPanel(container: HTMLElement, store: SettingsStore): void {
+export function buildSettingsPanel(container: HTMLElement, store: SettingsStore, actions: SettingsActions): void {
   for (const f of FIELDS) {
+    if (f.type === 'button') {
+      const row = document.createElement('div');
+      row.className = 'field';
+      const btn = document.createElement('button');
+      btn.textContent = f.label;
+      btn.addEventListener('click', () => actions[f.action]());
+      row.appendChild(btn);
+      container.appendChild(row);
+      if (f.hint) {
+        const hint = document.createElement('div');
+        hint.className = 'hint';
+        hint.textContent = f.hint;
+        container.appendChild(hint);
+      }
+      continue;
+    }
     const row = document.createElement('label');
     row.className = 'field';
     const name = document.createElement('span');
@@ -73,9 +103,10 @@ export function buildSettingsPanel(container: HTMLElement, store: SettingsStore)
         input.value = String(v);
         val.textContent = `${Number.isInteger(f.step) ? v : v.toFixed(2)}${f.unit ?? ''}`;
       };
-      input.addEventListener('input', () => {
-        store.set(f.key, Number(input.value));
-        sync();
+      input.addEventListener('input', () => store.set(f.key, Number(input.value)));
+      // 自動調整など、スライダー以外からの変更も反映する
+      store.onChange((k) => {
+        if (k === f.key) sync();
       });
       sync();
       row.append(input, val);
