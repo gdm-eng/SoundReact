@@ -25,6 +25,28 @@ export class Biquad {
   }
 }
 
+/**
+ * 自動ゲイン調整: 長期 (約 3 秒) の RMS が -20 dBFS より小さいときだけ持ち上げる (下げはしない)。
+ * マイク入力は音量が -50〜-70 dBFS と小さく、固定のノイズフロアや対数圧縮の前提 (フルスケール付近) から外れるため。
+ * ゲインはゆっくり変わるので、拍ごとの強弱 (アタック) は保たれる。
+ */
+export class AutoGain {
+  private pow = 1e-4;
+  private coef: number;
+  gain = 1;
+  constructor(fs: number, tauSec = 3, private target = 0.1, private maxGain = 300) {
+    this.coef = Math.exp(-1 / (tauSec * fs));
+  }
+  process(block: Float32Array): void {
+    let s = 0;
+    for (let i = 0; i < block.length; i++) s += block[i] * block[i];
+    const c = Math.pow(this.coef, block.length);
+    this.pow = c * this.pow + (1 - c) * (s / block.length);
+    this.gain = Math.min(this.maxGain, Math.max(1, this.target / Math.sqrt(this.pow + 1e-12)));
+    for (let i = 0; i < block.length; i++) block[i] *= this.gain;
+  }
+}
+
 /** 整流エンベロープフォロワー */
 class Envelope {
   value = 0;
@@ -95,10 +117,18 @@ export class SpectralFlux {
   private re: Float32Array;
   private im: Float32Array;
   private prevLog: Float32Array;
+  /** 各ビンの雑音の下限 (下がるのは速く、上がるのは遅い追従) */
+  private floor: Float32Array;
+  private aDown: number;
+  private aUp: number;
   private lo: number;
   private hi: number;
 
-  constructor(fs: number, private size = 512, private hop = 128, loHz = 30, hiHz = 8000) {
+  /**
+   * @param denoise 各ビンの雑音の下限の何倍を差し引くか (0 で無効)。
+   *   マイク経由の A/B で 0/2/3 を比べ 2 が最良。持続音の多い長窓には使わない (金管の音程変化が消える)
+   */
+  constructor(fs: number, private size = 512, private hop = 128, loHz = 30, hiHz = 8000, private denoise = 2) {
     this.fft = new FFT(size);
     this.ring = new Float32Array(size);
     this.window = new Float32Array(size);
@@ -107,6 +137,9 @@ export class SpectralFlux {
     this.im = new Float32Array(size);
     const half = size / 2;
     this.prevLog = new Float32Array(half + 1);
+    this.floor = new Float32Array(half + 1);
+    this.aDown = 1 - Math.exp(-hop / (0.2 * fs));
+    this.aUp = 1 - Math.exp(-hop / (3 * fs));
     const binHz = fs / size;
     this.lo = Math.max(1, Math.round(loHz / binHz));
     this.hi = Math.min(half, Math.max(this.lo, Math.round(hiHz / binHz)));
@@ -141,7 +174,12 @@ export class SpectralFlux {
     const norm = 4 / n;
     let s = 0;
     for (let k = this.lo; k <= this.hi; k++) {
-      const m = Math.sqrt(re[k] * re[k] + im[k] * im[k]) * norm;
+      const raw = Math.sqrt(re[k] * re[k] + im[k] * im[k]) * norm;
+      // 定常な雑音 (マイクのヒス・ハム・空調) を差し引く。小音量のマイク入力で
+      // 雑音の揺らぎがフラックスに化けるのを防ぐ
+      const f = this.floor[k];
+      this.floor[k] = f + (raw - f) * (raw < f ? this.aDown : this.aUp);
+      const m = Math.max(0, raw - this.denoise * this.floor[k]);
       const l = Math.log1p(100 * m);
       const d = l - this.prevLog[k];
       if (d > 0) s += d;

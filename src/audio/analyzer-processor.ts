@@ -1,13 +1,14 @@
 /**
- * AudioWorklet: 128 サンプルごとに時間領域のアタックと短窓スペクトルフラックスを計算し main へ送る。
+ * AudioWorklet: 128 サンプルごとに、自動ゲイン調整のあと時間領域のアタックと短窓/長窓スペクトルフラックスを計算し main へ送る。
  */
-import { LowAttack, SpectralFlux } from '../dsp/features';
+import { AutoGain, LowAttack, SpectralFlux } from '../dsp/features';
 import type { Frame } from '../types';
 
 class AnalyzerProcessor extends AudioWorkletProcessor {
+  private agc = new AutoGain(sampleRate);
   private attack = new LowAttack(sampleRate);
   private flux = new SpectralFlux(sampleRate);
-  private tonal = new SpectralFlux(sampleRate, 2048, 256, 80, 4000);
+  private tonal = new SpectralFlux(sampleRate, 2048, 256, 80, 4000, 0);
   private mono = new Float32Array(128);
 
   process(inputs: Float32Array[][]): boolean {
@@ -22,6 +23,7 @@ class AnalyzerProcessor extends AudioWorkletProcessor {
       for (let c = 0; c < chs; c++) s += input[c][i];
       mono[i] = s / chs;
     }
+    this.agc.process(mono);
     this.attack.process(mono);
     const frame: Frame = {
       t: (currentFrame + n) / sampleRate,

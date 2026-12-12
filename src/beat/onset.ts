@@ -43,6 +43,10 @@ export class OnsetDetector {
   private lastOnset = -Infinity;
   /** 直近のビート信号 (0..10) */
   odf = 0;
+  /** 直近の各手がかり [低域アタック, 短窓, 長窓] (デバッグ用) */
+  cues = [0, 0, 0];
+  /** オンセットを決めた手がかりの回数 (デバッグ用) */
+  cueCounts = [0, 0, 0];
   threshold = 3.5;
 
   /** オンセットがあれば強さ (0..1) を返す */
@@ -62,10 +66,13 @@ export class OnsetDetector {
     }
     // 3 つの手がかりのうち最も強いものを採る。平均だと、手がかりが欠ける曲
     // (ドラムなしで低域が静か・アタックが柔らかく音程だけ変わる等) で検出できなくなる
-    this.odf = Math.max(clipZ(tz), clipZ(this.fz), clipZ(this.gz));
+    const cues = [clipZ(tz), clipZ(this.fz), clipZ(this.gz)];
+    this.odf = Math.max(cues[0], cues[1], cues[2]);
+    this.cues = cues;
     this.threshold = 3.5 / sensitivity;
     if (this.odf > this.threshold && f.t - this.lastOnset > REFRACTORY) {
       this.lastOnset = f.t;
+      this.cueCounts[cues.indexOf(this.odf)]++;
       return Math.min(1, this.odf / 10);
     }
     return null;

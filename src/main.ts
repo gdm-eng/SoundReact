@@ -76,32 +76,33 @@ async function start(kind: 'mic' | 'display' | 'demo'): Promise<void> {
   resetAnalysis();
   try {
     setStatus('入力を取得中…');
+    // ?loopback: デモをスピーカーで鳴らし、解析はマイクで拾った音で行う (マイク入力の検証用)
+    const loopback = kind === 'demo' && new URLSearchParams(location.search).has('loopback');
     const stream =
-      kind === 'mic'
+      kind === 'mic' || loopback
         ? await getMicStream($<HTMLSelectElement>('sel-device').value || undefined)
         : kind === 'display'
           ? await getDisplayAudioStream()
           : null;
     const ctx = new AudioContext({ latencyHint: 'interactive' });
     await ctx.audioWorklet.addModule(processorUrl);
-    let src: AudioNode;
+    let src: AudioNode | null = stream ? ctx.createMediaStreamSource(stream) : null;
     let label = stream ? (stream.getAudioTracks()[0]?.label ?? '') : '';
-    if (stream) {
-      src = ctx.createMediaStreamSource(stream);
-    } else {
+    if (kind === 'demo') {
       const bs = ctx.createBufferSource();
       const demo = DEMOS[$<HTMLSelectElement>('sel-demo').value] ?? DEMOS.drums;
       // ?bpm=240 でデモのテンポを変えられる (検証用)
       demoBpm = Number(new URLSearchParams(location.search).get('bpm')) || demo.bpm;
-      label = `デモ: ${demo.label} ${demoBpm} BPM`;
+      label = `デモ: ${demo.label} ${demoBpm} BPM${loopback ? ' (マイクで解析)' : ''}`;
       bs.buffer = demo.make(ctx, demoBpm);
       bs.loop = true;
       bs.connect(ctx.destination); // デモは音も鳴らす
       // 開始時刻を確定させておく (開発時の拍位置の検証で、正解の拍グリッドの基準にする)
       demoStart = ctx.currentTime + 0.1;
       bs.start(demoStart);
-      src = bs;
+      src ??= bs;
     }
+    if (!src) throw new Error('入力がありません');
     const node = new AudioWorkletNode(ctx, 'soundreact-analyzer', {
       numberOfInputs: 1,
       numberOfOutputs: 1,
