@@ -15,7 +15,7 @@ type Field =
   | { key: 'showDebug'; label: string; type: 'checkbox'; hint?: string };
 
 const FIELDS: Field[] = [
-  { key: 'offsetMs', label: '出力オフセット', type: 'range', min: -200, max: 300, step: 1, unit: 'ms', hint: '負: テンポ予測で先出し / 正: 遅らせて表示' },
+  { key: 'offsetMs', label: '出力オフセット', type: 'range', min: -500, max: 300, step: 1, unit: 'ms', hint: '負: テンポ予測で先出し / 正: 遅らせて表示' },
   { key: 'sensitivity', label: '感度', type: 'range', min: 0.4, max: 2.5, step: 0.05 },
   { key: 'showDebug', label: 'デバッグ表示', type: 'checkbox' },
 ];
